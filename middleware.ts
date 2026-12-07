@@ -2,7 +2,7 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
 /** API routes the mobile app calls with `Authorization: Bearer <access token>`; each checks the token itself in guard(). */
-const MOBILE_API = /^\/api\/(mobile\/|leave$|change-password$)/;
+const MOBILE_API = /^\/api\/(mobile\/|leave$|change-password$|regularisation(\/[^/]+)?$)/;
 
 /** Pages and APIs anyone may open without logging in (each public API checks its own input / rate limit). */
 const PUBLIC = /^\/(login|register|verify-email|invite|contact-sales|pricing|billing\/success|billing\/failed)(\/|$)|^\/api\/(logout|register(\/.*)?|invitations\/accept|contact-sales|app\/android|billing\/checkout)$/;
