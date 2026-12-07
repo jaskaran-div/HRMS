@@ -7,8 +7,9 @@ import { todayIST } from '@/lib/geo';
 import { decidePlace, officeNetworkOf, placeRules, placeUnavailable, type CheckInSource } from '@/lib/checkin';
 import { daysInMonth } from '@/lib/dates';
 import { downgradeToHalf, markDay } from '@/lib/attendance-mark';
-import { decideCheckIn, decideCheckOut, fmtTime, minutesIST, windows, type CheckInDecision, type DayLeave, type ShiftTimes } from '@/lib/late';
-import type { Employee, Punch, Settings, Shift } from '@/lib/types';
+import { decideCheckOut, fmtTime, minutesIST, windows, type CheckInDecision, type ShiftTimes } from '@/lib/late';
+import { checkInRule, lateCount, leavesEarly, leavesOn, shiftOf, type DayLeaveRow } from '@/lib/day-rules';
+import type { Punch, Settings } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,47 +37,9 @@ function placeState(st: Settings, ip: string | null) {
   };
 }
 
-/** The employee's shift with its own timing rules, or null (= the company office timing). */
-async function shiftOf(me: Pick<Employee, 'shift_id'>): Promise<Shift | null> {
-  if (!me.shift_id) return null;
-  const { data } = await supabaseAdmin().from('shifts').select('*').eq('id', me.shift_id).maybeSingle();
-  return (data as Shift | null) ?? null;
-}
-
-type TodayLeave = { leave_type: string; short_session: string | null; status: string };
-
-/**
- * The employee's short leaves / half days today (approved or pending). Read once per request, together with today's
- * punch: both the check-in rule and the early check-out rule are decided from it.
- */
-async function todayLeaves(employeeId: string, day: string): Promise<TodayLeave[]> {
-  const { data } = await supabaseAdmin().from('leave_requests').select('leave_type, short_session, status').eq('employee_id', employeeId)
-    .in('leave_type', ['short', 'half']).eq('start_date', day).in('status', ['approved', 'pending']);
-  return (data ?? []) as TodayLeave[];
-}
-
-/** An evening short leave / half day today (approved or pending): leaving early is then expected, not a half day. */
-const leavesEarly = (leaves: TodayLeave[]) => leaves.some(l => l.short_session === 'evening');
-
-/** Late check-ins earlier this month (the monthly late allowance). */
-async function lateCount(employeeId: string, day: string): Promise<number> {
-  const { count } = await supabaseAdmin().from('attendance_punches').select('id', { count: 'exact', head: true }).eq('employee_id', employeeId)
-    .eq('in_status', 'late').gte('day', `${day.slice(0, 7)}-01`).lt('day', day);
-  return count ?? 0;
-}
-
-/**
- * Applies the office-timing rules (Company & Rules → Office timing: the employee's shift tab, else "No shift") to a check-in
- * happening now: the late allowance, the morning / second-half check-in windows, and the employee's morning or evening
- * short leave / half day that day (approved, or still pending).
- */
-function checkInRule(st: Settings, shift: ShiftTimes, leaves: TodayLeave[], late: number): CheckInDecision {
-  // a half day outweighs a short leave; an approved one outweighs a pending one
-  const l = [...leaves].sort((a, b) => (a.leave_type === 'half' ? -1 : 1) - (b.leave_type === 'half' ? -1 : 1)
-    || (a.status === 'approved' ? -1 : 1) - (b.status === 'approved' ? -1 : 1))[0];
-  const leave: DayLeave | null = l ? { type: l.leave_type as DayLeave['type'], session: (l.short_session ?? null) as DayLeave['session'], approved: l.status === 'approved' } : null;
-  return decideCheckIn(minutesIST(), st, late, leave, shift);
-}
+/** The office-timing rules applied to a check-in happening now (India time, like every live check-in). */
+const checkInNow = (st: Settings, shift: ShiftTimes, leaves: DayLeaveRow[], late: number): CheckInDecision =>
+  checkInRule(st, shift, leaves, late, minutesIST());
 
 /**
  * GET ?month=YYYY-MM — the employee's check-ins for that month (default: this month), plus `today`: whether check-in /
@@ -97,7 +60,7 @@ export async function GET(req: Request) {
       .gte('day', `${ym}-01`).lte('day', `${ym}-${String(daysInMonth(y, m)).padStart(2, '0')}`).order('day', { ascending: false }),
     admin.from('attendance_punches').select('*').eq('employee_id', me.id).eq('day', day).maybeSingle(),
     shiftOf(me),
-    todayLeaves(me.id, day),
+    leavesOn(me.id, day),
   ]);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
@@ -112,7 +75,7 @@ export async function GET(req: Request) {
   else if (off) inState = { allowed: false, note: off };
   else if (notHere) inState = { allowed: false, note: 'Connect to the office Wi-Fi to check in.' };
   else {
-    const d = checkInRule(st, shift, leaves, await lateCount(me.id, day));
+    const d = checkInNow(st, shift, leaves, await lateCount(me.id, day));
     inState = d.ok
       ? { allowed: true, note: d.status === 'half_day' || d.code === 'H' ? 'Checking in now counts as a half day.' : d.status === 'late' ? 'Checking in now counts as a late check-in.' : null }
       : { allowed: false, note: d.error };
@@ -169,14 +132,14 @@ export async function POST(req: Request) {
   const [{ data: existing }, shift, leaves, late] = await Promise.all([
     admin.from('attendance_punches').select('*').eq('employee_id', me.id).eq('day', day).maybeSingle(),
     shiftOf(me),
-    todayLeaves(me.id, day),
+    leavesOn(me.id, day),
     b.action === 'in' ? lateCount(me.id, day) : Promise.resolve(0),
   ]);
   let rule: CheckInDecision | null = null;
   let earlyHalf: string | null = null; // checking out before the early check-out time: the day becomes a Half day
   if (b.action === 'in') {
     if (existing) return NextResponse.json({ error: 'You have already checked in today.', punch: existing }, { status: 409 });
-    rule = checkInRule(st, shift, leaves, late);
+    rule = checkInNow(st, shift, leaves, late);
     if (!rule.ok) return NextResponse.json({ error: rule.error }, { status: 400 });
   } else {
     if (!existing) return NextResponse.json({ error: 'Check in first.' }, { status: 400 });

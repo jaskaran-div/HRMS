@@ -6,6 +6,7 @@ import { useApp } from '@/components/AppContext';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { num } from '@/lib/format';
 import { OfficeTimingCard } from '@/components/OfficeTimingCard';
+import { RegularisationPolicyCard } from '@/components/RegularisationPolicyCard';
 import { normIp, validNetworkIp } from '@/lib/checkin';
 import type { OfficeNetwork } from '@/lib/types';
 
@@ -175,6 +176,8 @@ export default function SettingsPage() {
     </form>
 
     <OfficeTimingCard />
+
+    <RegularisationPolicyCard />
 
     <form onSubmit={save}>
       <div className="card">

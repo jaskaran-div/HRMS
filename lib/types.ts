@@ -72,6 +72,8 @@ export interface Settings {
   checkout_by?: string | null;
   /** Checked out before this = Half day (null = no early check-out rule). */
   early_checkout_before?: string | null;
+  /** IANA time zone for attendance regularisation deadlines (default Asia/Kolkata). */
+  timezone?: string | null;
 }
 
 /** A work shift. Its employees follow its own timing rules (`rules`); end_time is its office end time. */
@@ -96,8 +98,8 @@ export interface Punch {
   /** how the place was verified: office location, office Wi-Fi, or anywhere (Wi-Fi on, no network saved) */
   in_method?: 'gps' | 'wifi' | 'anywhere' | null;
   out_method?: 'gps' | 'wifi' | 'anywhere' | null;
-  in_source?: 'app' | 'web' | null;
-  out_source?: 'app' | 'web' | null;
+  in_source?: 'app' | 'web' | 'hr' | null;
+  out_source?: 'app' | 'web' | 'hr' | null;
   /** the office Wi-Fi name, when checked in on it */
   in_network?: string | null;
   /** the public IP the check-in came from */
@@ -115,6 +117,8 @@ export interface Punch {
   in_status?: 'on_time' | 'late' | 'half_day' | null;
   /** Not checked out by the check-out deadline: the day became a Half day. */
   out_missed?: boolean;
+  /** HR corrected this day (direct correction or approved regularisation): the automatic jobs leave it alone. */
+  corrected_at?: string | null;
 }
 
 export interface Employee {

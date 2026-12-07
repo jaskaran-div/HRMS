@@ -6,6 +6,7 @@ import { todayIST } from '@/lib/geo';
 import { isWeekOff } from '@/lib/leave';
 import { leavingDate } from '@/lib/exit';
 import { orgHasAccess, type Org } from '@/lib/org';
+import { sendDeadlineReminders } from '@/lib/regularisation-server';
 import type { Employee, Punch, Settings, Shift } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,8 @@ async function runPool(jobs: (() => Promise<void>)[], size: number) {
  *  - once the second-half check-in window has closed: not checked in = Absent — skipping week offs, days HR already
  *    marked (e.g. a holiday) and approved full-day leave;
  *  - once the check-out deadline has passed: checked in but not checked out = the day becomes a Half day.
- * Safe to run again: days HR marked by hand are never changed.
+ * Safe to run again: days HR marked by hand are never changed, nor days HR corrected (attendance correction or an
+ * approved regularisation request). Also sends the regularisation deadline reminder, once per cycle.
  */
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
@@ -48,6 +50,10 @@ export async function GET(req: Request) {
   const orgById = new Map(((orgs ?? []) as Pick<Org, 'id' | 'status' | 'billing_exempt'>[]).map(o => [o.id, o]));
   const shiftsByOrg = new Map<string, Shift[]>();
   for (const s of (allShifts ?? []) as (Shift & { org_id: string })[]) shiftsByOrg.set(s.org_id, [...(shiftsByOrg.get(s.org_id) ?? []), s]);
+
+  // regularisation deadline reminders (best effort: never stops the attendance job)
+  const reminders = await sendDeadlineReminders((all ?? []) as Settings[], id => { const o = orgById.get(id); return !!o && orgHasAccess(o); })
+    .catch(() => 0);
 
   const result: Record<string, { absent: number; no_checkout: number }> = {};
   let notDue = 0; // organizations skipped because no window has closed yet (counted, not listed: the log stays small)
@@ -101,7 +107,7 @@ export async function GET(req: Request) {
       if (!p) {
         if (weekOff || onLeave.has(e.id) || markedToday.has(e.id) || now <= w.deadline) continue;
         jobs.push(async () => { if (await markDay(e.id, e.doj, Number(e.monthly_salary), day, 'A')) absent++; });
-      } else if (!p.out_at && !p.out_missed && w.checkoutBy != null && now > w.checkoutBy) {
+      } else if (!p.out_at && !p.out_missed && !p.corrected_at && w.checkoutBy != null && now > w.checkoutBy) {
         jobs.push(async () => {
           await admin.from('attendance_punches').update({ out_missed: true }).eq('id', p.id);
           if (await downgradeToHalf(e.id, e.doj, Number(e.monthly_salary), day)) noCheckout++;
@@ -112,5 +118,5 @@ export async function GET(req: Request) {
     await runPool(jobs, 8);
     result[st.org_id] = { absent, no_checkout: noCheckout };
   }
-  return NextResponse.json({ day, result, not_due: notDue });
+  return NextResponse.json({ day, result, not_due: notDue, reminders });
 }

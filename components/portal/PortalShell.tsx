@@ -10,6 +10,7 @@ const NAV: NavItem[] = [
   { href: '/portal/leave', icon: 'plane', label: 'Leave', sub: 'Apply for leave and see where your requests are.' },
   { href: '/portal/payslips', icon: 'receipt', label: 'Payslips', sub: 'Your payslips — view or download.', feature: 'payroll' },
   { href: '/portal/attendance', icon: 'calendar', label: 'Attendance', sub: 'Your attendance, month by month.' },
+  { href: '/portal/regularisation', icon: 'clock', label: 'Regularisation', sub: 'Missed or wrong check-in / check-out? Ask HR to correct it before the monthly cutoff.' },
   { href: '/portal/documents', icon: 'folder', label: 'Documents', sub: 'Your documents and company policies.', feature: 'documents' },
 ];
 const LEAD_NAV: NavItem[] = [

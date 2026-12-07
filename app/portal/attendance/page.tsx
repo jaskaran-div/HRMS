@@ -77,6 +77,7 @@ export default async function MyAttendance({ searchParams }: { searchParams: Pro
             {!marked && <div className="note" style={{ marginBottom: 12 }}>HR has not marked attendance for {monthLabel(month)} yet{leavesOf(me.id).length ? ' — your approved leave is shown already' : ''}.</div>}
             <AttendanceCalendar month={month} daily={dailyBy.get(me.id)} doj={me.doj} leaves={leavesOf(me.id)} today={todayISO()} />
             <AttendanceLegend />
+            <p className="muted small" style={{ marginBottom: 0 }}>Missed a check-in or check-out, or a time is wrong? <Link href="/portal/regularisation">Raise a regularisation request</Link> before the monthly cutoff.</p>
           </div>
           <div className="card">
             <h3>Month by month</h3>
