@@ -645,7 +645,7 @@ aside:hover::-webkit-scrollbar-thumb{background-color:#dde3ed}
 @media (max-width:900px){.pr-hero{grid-template-columns:1fr;padding-top:32px;gap:30px}.pr-hero .price-card{justify-self:center}.pr-hero-text h1{font-size:34px}.pr-steps,.pr-faq{grid-template-columns:1fr}}
 
 /* ---------- attendance regularisation & corrections ---------- */
-.page-in{animation:pagein .22s ease-out both}
+.page-in{animation:pagein .22s ease-out backwards}
 @keyframes pagein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .drawer-wrap{position:fixed;inset:0;z-index:30;background:rgba(15,23,42,.35);backdrop-filter:blur(2px);animation:fade .15s}
 .drawer{position:absolute;top:0;right:0;bottom:0;width:min(560px,100vw);background:#fff;box-shadow:var(--shadow-lg);display:flex;flex-direction:column;animation:drawerin .22s cubic-bezier(.2,.8,.2,1)}
@@ -679,3 +679,6 @@ aside:hover::-webkit-scrollbar-thumb{background-color:#dde3ed}
 .filters input,.filters select{width:100%}
 @media (max-width:640px){.cmp{grid-template-columns:1fr}.drawer-f .btn{flex:1;justify-content:center}}
 @media (prefers-reduced-motion:reduce){.page-in,.drawer,.drawer-wrap{animation:none}}
+.chg-grid{display:grid;grid-template-columns:auto 1fr 1fr;gap:10px 16px;align-items:baseline;border:1px solid var(--line-2);border-radius:var(--r-sm);padding:14px 16px;font-size:14px;font-variant-numeric:tabular-nums}
+.chg-grid small{color:var(--mute);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
+.chg-grid b{font-weight:600}.chg-grid b.chg{color:var(--brand-ink)}

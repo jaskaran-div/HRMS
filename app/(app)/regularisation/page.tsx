@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '@/components/AppContext';
 import { Empty, ErrorBox, Skeleton, Spinner } from '@/components/ui';
 import { Icon } from '@/components/Icon';
@@ -85,88 +86,85 @@ function ReviewDrawer({ id, canEdit, startMode = '', onClose, onDone }: { id: st
   const r = data?.request;
   const pending = r?.status === 'pending';
   const pv = data?.preview && 'code' in data.preview ? data.preview : null;
-  return (
+  const deciding = pending && canEdit && data && !data.self;
+  // before → after for each line; "after" is what approving gives (pending) or what was decided
+  const rows = r && data ? (() => {
+    const outNow = data.current.out_missed && !data.current.out ? 'Missed' : tm(data.current.out);
+    const aIn = pending ? (r.req_in || data.current.in) : r.final_in;
+    const aOut = pending ? (r.req_out || data.current.out) : r.final_out;
+    const aCode = pending ? (pv ? `${DAY_CODE_LABEL[pv.code]} · ${fmtDuration(pv.metrics.workMin)}` : '—') : code(r.final_code);
+    return [
+      { k: 'Check in', b: tm(data.current.in), a: tm(aIn) },
+      { k: 'Check out', b: outNow, a: aOut ? tm(aOut) : outNow },
+      { k: 'Day', b: code(data.current.code), a: aCode },
+    ];
+  })() : [];
+
+  return createPortal(
     <div className="drawer-wrap" onMouseDown={e => e.target === e.currentTarget && !busy && onClose()}>
       <div className="drawer" role="dialog" aria-modal="true" aria-label="Regularisation request">
         <div className="drawer-h">
-          <h3>{r ? <>{r.employee.name} <span className="muted small">{r.employee.emp_code}</span></> : 'Request'}</h3>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h3>{r ? r.employee.name : 'Request'}</h3>
+            {r && <div className="muted small">{fmtDate(r.day)} · {r.employee.emp_code}{r.employee.department ? ` · ${r.employee.department}` : ''}</div>}
+          </div>
           {r && <Pill s={r.status} />}
           <button className="icon-btn" onClick={onClose} aria-label="Close" disabled={!!busy}><Icon name="x" size={16} /></button>
         </div>
         <div className="drawer-b">
           {error ? <ErrorBox message={error} onRetry={reload} /> : !data || !r ? <Skeleton rows={6} /> : (
             <>
-              <div className="row tight" style={{ marginBottom: 6 }}>
-                <b>{fmtDate(r.day)}</b><span className="muted">·</span><span>{REG_TYPE_LABEL[r.type]}</span>
-                {r.employee.department && <span className="muted small">· {r.employee.department}</span>}
-              </div>
-              <div className="muted small">Cycle {fmtDay(r.cycle_start)} – {fmtDay(r.cycle_end)} {r.cycle_closed ? <span className="pill gray">Closed for the employee</span> : <span className="pill ok">Open</span>} · submitted {new Date(r.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</div>
-
-              <div className="cmp">
-                <div>
-                  <small>Attendance now</small>
-                  <dl>
-                    <dt>Check in</dt><dd>{tm(data.current.in)}</dd>
-                    <dt>Check out</dt><dd>{data.current.out_missed && !data.current.out ? 'Missed' : tm(data.current.out)}</dd>
-                    <dt>Status</dt><dd>{code(data.current.code)}</dd>
-                  </dl>
-                  {(data.current.in !== r.orig_in || data.current.out !== r.orig_out) && <div className="muted small" style={{ marginTop: 6 }}>When submitted: in {tm(r.orig_in)}, out {tm(r.orig_out)}</div>}
-                </div>
-                <div className="new">
-                  <small>{pending ? 'Requested' : 'Final'}</small>
-                  <dl>
-                    {pending ? <>
-                      <dt>Check in</dt><dd className={r.req_in ? 'chg' : ''}>{r.req_in ? tm(r.req_in) : `${tm(data.current.in)} (unchanged)`}</dd>
-                      <dt>Check out</dt><dd className={r.req_out ? 'chg' : ''}>{r.req_out ? tm(r.req_out) : `${tm(data.current.out)} (unchanged)`}</dd>
-                      {pv && <><dt>Would be</dt><dd>{DAY_CODE_LABEL[pv.code]} · {fmtDuration(pv.metrics.workMin)}</dd></>}
-                    </> : <>
-                      <dt>Check in</dt><dd>{tm(r.final_in)}</dd>
-                      <dt>Check out</dt><dd>{tm(r.final_out)}</dd>
-                      <dt>Status</dt><dd>{code(r.final_code)}</dd>
-                    </>}
-                  </dl>
-                </div>
+              <div className="chg-grid">
+                <span /><small>Now</small><small>{pending ? 'If approved' : 'Final'}</small>
+                {rows.map(x => (
+                  <Fragment key={x.k}>
+                    <span className="muted">{x.k}</span>
+                    <span>{x.b}</span>
+                    <b className={x.a !== x.b ? 'chg' : ''}>{x.a}</b>
+                  </Fragment>
+                ))}
               </div>
 
-              <div className="note" style={{ marginBottom: 10 }}><b>Employee&apos;s reason:</b> {r.reason}</div>
-              {pending && pv && pv.notes.length > 0 && <div className="small muted" style={{ marginBottom: 10 }}>If approved: {pv.notes.join(' ')}</div>}
-              {pending && data.preview && 'error' in data.preview && <div className="note warn" style={{ marginBottom: 10 }}>As requested this cannot be applied: {data.preview.error} Modify it or reject it.</div>}
-              {r.hr_remarks && <div className="note ok" style={{ marginBottom: 10 }}><b>HR remarks{r.decided_by_name ? ` (${r.decided_by_name})` : ''}:</b> {r.hr_remarks}</div>}
-              {data.payslip && pending && <div className="note warn" style={{ marginBottom: 10 }}>A payslip for this month was already generated. Approving will not change it; regenerate it in Payroll if needed.</div>}
+              <p style={{ margin: '14px 0' }}><span className="muted">Reason:</span> “{r.reason}”</p>
+
+              {pending && data.preview && 'error' in data.preview && <div className="note warn" style={{ marginBottom: 10 }}>This can&apos;t be applied as asked: {data.preview.error} Use Modify or Reject.</div>}
+              {r.hr_remarks && <div className="note" style={{ marginBottom: 10 }}><b>HR{r.decided_by_name ? ` (${r.decided_by_name})` : ''}:</b> {r.hr_remarks}</div>}
+              {data.payslip && pending && <div className="note warn" style={{ marginBottom: 10 }}>This month&apos;s payslip is already made. Regenerate it in Payroll after approving.</div>}
               {data.self && pending && <div className="note bad" style={{ marginBottom: 10 }}>This is your own request. Another HR user must decide it.</div>}
 
-              {pending && canEdit && !data.self && mode === 'modify' && (
-                <div className="card" style={{ padding: 14, boxShadow: 'none' }}>
-                  <div className="mgrid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10 }}>
-                    <label>Check in<input type="time" value={inT} onChange={e => setInT(e.target.value)} /></label>
-                    <label>Check out<input type="time" value={outT} onChange={e => setOutT(e.target.value)} disabled={!inT} /></label>
-                    <label>Status
-                      <select value={status} onChange={e => setStatus(e.target.value as DayCode | '')}>
-                        <option value="">Automatic</option>
-                        {DAY_CODES.map(c => <option key={c} value={c}>{DAY_CODE_LABEL[c]}</option>)}
-                      </select>
-                    </label>
-                  </div>
+              {deciding && mode === 'modify' && (
+                <div className="mgrid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10 }}>
+                  <label>Check in<input type="time" value={inT} onChange={e => setInT(e.target.value)} /></label>
+                  <label>Check out<input type="time" value={outT} onChange={e => setOutT(e.target.value)} disabled={!inT} /></label>
+                  <label>Day
+                    <select value={status} onChange={e => setStatus(e.target.value as DayCode | '')}>
+                      <option value="">Automatic</option>
+                      {DAY_CODES.map(c => <option key={c} value={c}>{DAY_CODE_LABEL[c]}</option>)}
+                    </select>
+                  </label>
                 </div>
               )}
-              {pending && canEdit && !data.self && (
-                <label className="dlg-field">HR remarks {mode === 'reject' || mode === 'modify' ? '*' : '(optional)'}
-                  <textarea rows={2} maxLength={1000} value={remarks} onChange={e => setRemarks(e.target.value)}
-                    placeholder={mode === 'reject' ? 'Why it is rejected (the employee sees this)' : mode === 'modify' ? 'What you changed and why' : 'Shown to the employee'} />
+              {deciding && mode !== '' && (
+                <label className="dlg-field">{mode === 'reject' ? 'Why are you rejecting it? (the employee sees this)' : 'What did you change? (the employee sees this)'}
+                  <textarea rows={2} maxLength={1000} value={remarks} onChange={e => setRemarks(e.target.value)} autoFocus />
                 </label>
               )}
               {err && <p className="err small" role="alert">{err}</p>}
 
-              <h4 style={{ margin: '20px 0 10px' }}>History of this day</h4>
-              {data.history.length ? <ul className="timeline">{data.history.map(h => <HistoryItem key={h.id} h={h} tz={data.timezone} />)}</ul> : <p className="muted small">No history yet.</p>}
+              {data.history.length > 0 && (
+                <details style={{ marginTop: 18 }}>
+                  <summary className="muted small" style={{ cursor: 'pointer' }}>History of this day ({data.history.length})</summary>
+                  <ul className="timeline" style={{ marginTop: 10 }}>{data.history.map(h => <HistoryItem key={h.id} h={h} tz={data.timezone} />)}</ul>
+                </details>
+              )}
             </>
           )}
         </div>
-        {r && pending && canEdit && data && !data.self && (
+        {r && deciding && (
           <div className="drawer-f">
             {mode === '' && <>
-              <button className="btn danger" onClick={() => { setMode('reject'); setErr(''); }} disabled={!!busy}>Reject…</button>
-              <button className="btn" onClick={() => { setMode('modify'); setErr(''); }} disabled={!!busy}>Modify…</button>
+              <button className="btn danger" onClick={() => { setMode('reject'); setErr(''); }} disabled={!!busy}>Reject</button>
+              <button className="btn" onClick={() => { setMode('modify'); setErr(''); }} disabled={!!busy}>Change times</button>
               <button className="btn primary" onClick={() => decide('approve')} disabled={!!busy || !pv}>{busy === 'approve' ? <><Spinner size={14} /> Approving…</> : 'Approve'}</button>
             </>}
             {mode === 'reject' && <>
@@ -175,12 +173,13 @@ function ReviewDrawer({ id, canEdit, startMode = '', onClose, onDone }: { id: st
             </>}
             {mode === 'modify' && <>
               <button className="btn" onClick={() => setMode('')} disabled={!!busy}>Back</button>
-              <button className="btn primary" onClick={() => decide('modify')} disabled={!!busy}>{busy === 'modify' ? <><Spinner size={14} /> Saving…</> : 'Approve with changes'}</button>
+              <button className="btn primary" onClick={() => decide('modify')} disabled={!!busy}>{busy === 'modify' ? <><Spinner size={14} /> Saving…</> : 'Approve with these times'}</button>
             </>}
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
