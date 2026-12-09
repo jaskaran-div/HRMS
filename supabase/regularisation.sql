@@ -283,12 +283,27 @@ begin
   before_v := jsonb_build_object('in_at', cur.in_at, 'out_at', cur.out_at, 'in_status', cur.in_status, 'out_missed', cur.out_missed,
     'code', att.daily->>dkey, 'punch', case when cur.id is null then null else to_jsonb(cur) end);
 
-  -- other pending requests for the same day: refused unless HR chose to close them
+  if np is not null and jsonb_typeof(np) <> 'null' then
+    new_in := (np->>'in_at')::timestamptz;
+    new_out := (np->>'out_at')::timestamptz;
+  end if;
+
+  -- other pending requests for the same day: refused unless HR chose to close them. A request the correction
+  -- fulfils (the corrected times are the requested ones) is approved; any other is rejected with the note.
   for pend in select * from public.regularisation_requests
       where employee_id = emp and day = d and status = 'pending' and (rid is null or id <> rid) for update loop
     if not coalesce((p->>'resolve_pending')::boolean, false) then raise exception 'reg:pending_exists'; end if;
-    update public.regularisation_requests set status = 'rejected', hr_remarks = p->>'supersede_note', decided_by = actor,
-      decided_by_name = p->>'actor_name', decided_at = now(), updated_at = now() where id = pend.id;
+    if new_in is not null
+       and (pend.req_in_at is null or pend.req_in_at = new_in)
+       and (pend.req_out_at is null or pend.req_out_at = new_out) then
+      update public.regularisation_requests set status = 'approved',
+        final_in_at = new_in, final_out_at = new_out, final_code = p->'after'->>'code', modified = false,
+        hr_remarks = p->>'fulfil_note', decided_by = actor, decided_by_name = p->>'actor_name', decided_at = now(), updated_at = now()
+      where id = pend.id;
+    else
+      update public.regularisation_requests set status = 'rejected', hr_remarks = p->>'supersede_note', decided_by = actor,
+        decided_by_name = p->>'actor_name', decided_at = now(), updated_at = now() where id = pend.id;
+    end if;
     insert into public.attendance_corrections (employee_id, day, source, action, request_id, before, requested, reason, remarks, actor_id, actor_name, actor_role)
     values (emp, d, 'regularisation', 'superseded', pend.id, before_v,
       jsonb_build_object('type', pend.type, 'in_at', pend.req_in_at, 'out_at', pend.req_out_at), pend.reason, p->>'supersede_note',
@@ -300,8 +315,6 @@ begin
   if np is null or jsonb_typeof(np) = 'null' then
     if cur.id is not null then delete from public.attendance_punches where id = cur.id; end if;
   else
-    new_in := (np->>'in_at')::timestamptz;
-    new_out := (np->>'out_at')::timestamptz;
     if new_in is null then raise exception 'reg:bad_input'; end if;
     if new_out is not null and new_out <= new_in then raise exception 'reg:bad_input'; end if;
     if cur.id is null then

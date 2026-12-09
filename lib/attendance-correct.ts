@@ -176,6 +176,7 @@ export async function applyCorrection(a: ApplyArgs): Promise<ApplyResult> {
         remarks: a.remarks ?? null,
         resolve_pending: !!a.resolvePending,
         supersede_note: `Closed because HR corrected this day directly${a.reason ? `: ${a.reason}` : '.'}`,
+        fulfil_note: `Approved: HR corrected this day directly${a.reason ? `: ${a.reason}` : '.'}`,
       },
     });
     if (error) {

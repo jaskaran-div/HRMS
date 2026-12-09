@@ -199,6 +199,17 @@ export const ACTION_LABEL: Record<string, string> = {
   modified: 'Approved with changes', rejected: 'Rejected', superseded: 'Closed by HR correction', corrected: 'Corrected by HR',
 };
 
+/**
+ * The request type from what the employee changed (times 'HH:MM' or '' = not changed), so the form needs no type
+ * picker. `reqIn` / `reqOut` should only be given when they differ from the recorded ones.
+ */
+export function inferType(existing: ExistingDay, reqIn: string, reqOut: string): RegType {
+  if (!existing.in) return reqIn && reqOut ? 'missing_day' : reqIn ? 'missing_in' : 'other';
+  if (reqIn && !reqOut) return 'wrong_in';
+  if (reqOut && !reqIn) return existing.out ? 'wrong_out' : 'missing_out';
+  return 'other';
+}
+
 /** Trims, removes control characters and limits the length of free text from a form. */
 export function cleanText(v: unknown, max = 1000): string {
   return (typeof v === 'string' ? v : '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
@@ -237,7 +248,7 @@ export function checkRequest(v: RequestInput, existing: ExistingDay, today: stri
   if (reqOut !== null && reqOut === existing.out && reqIn === null && t.value !== 'other') return { ok: false, error: 'That is the check-out time already recorded.' };
 
   const finalIn = reqIn ?? (existing.in || null), finalOut = reqOut ?? (existing.out || null);
-  if (finalOut && !finalIn) return { ok: false, error: 'A check-out needs a check-in. Choose “Missing attendance” to give both times.' };
+  if (finalOut && !finalIn) return { ok: false, error: 'A check-out needs a check-in. Enter the check-in time too.' };
   if (finalIn && finalOut && hhmmToMin(finalOut)! <= hhmmToMin(finalIn)!) return { ok: false, error: 'The check-out time must be after the check-in time.' };
   if (v.day === today) {
     if (reqIn && hhmmToMin(reqIn)! > nowMin) return { ok: false, error: 'The check-in time cannot be in the future.' };

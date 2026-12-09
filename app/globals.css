@@ -652,7 +652,7 @@ aside:hover::-webkit-scrollbar-thumb{background-color:#dde3ed}
 @keyframes drawerin{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
 .drawer-h{display:flex;align-items:center;gap:10px;padding:18px 20px;border-bottom:1px solid var(--line-2)}
 .drawer-h h3{margin:0;font-size:17px;font-weight:600;flex:1;min-width:0}
-.drawer-b{padding:18px 20px;overflow:auto;flex:1}
+.drawer-b{padding:18px 20px;overflow:auto;flex:1;min-height:0;overscroll-behavior:contain}
 .drawer-f{padding:14px 20px;border-top:1px solid var(--line-2);display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;background:#fff}
 .cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 .cmp > div{border:1px solid var(--line-2);border-radius:var(--r-sm);padding:12px 14px;background:var(--canvas)}

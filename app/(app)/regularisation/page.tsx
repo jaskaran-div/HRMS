@@ -44,10 +44,10 @@ function useDebounced<T>(v: T, ms = 300): T {
 }
 
 /** The review drawer: original vs requested, what approving comes to, the history, and the decision. */
-function ReviewDrawer({ id, canEdit, onClose, onDone }: { id: string; canEdit: boolean; onClose: () => void; onDone: () => void }) {
+function ReviewDrawer({ id, canEdit, startMode = '', onClose, onDone }: { id: string; canEdit: boolean; startMode?: '' | 'reject'; onClose: () => void; onDone: () => void }) {
   const { notify } = useApp();
-  const { data, loading, error, reload } = useLoad(() => callApi<Detail>(`/api/hr/regularisation/${id}`), [id]);
-  const [mode, setMode] = useState<'' | 'modify' | 'reject'>('');
+  const { data, error, reload } = useLoad(() => callApi<Detail>(`/api/hr/regularisation/${id}`), [id]);
+  const [mode, setMode] = useState<'' | 'modify' | 'reject'>(startMode);
   const [remarks, setRemarks] = useState('');
   const [inT, setInT] = useState('');
   const [outT, setOutT] = useState('');
@@ -87,7 +87,7 @@ function ReviewDrawer({ id, canEdit, onClose, onDone }: { id: string; canEdit: b
   const pv = data?.preview && 'code' in data.preview ? data.preview : null;
   return (
     <div className="drawer-wrap" onMouseDown={e => e.target === e.currentTarget && !busy && onClose()}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label="Regularisation request">
+      <div className="drawer" role="dialog" aria-modal="true" aria-label="Regularisation request">
         <div className="drawer-h">
           <h3>{r ? <>{r.employee.name} <span className="muted small">{r.employee.emp_code}</span></> : 'Request'}</h3>
           {r && <Pill s={r.status} />}
@@ -179,7 +179,7 @@ function ReviewDrawer({ id, canEdit, onClose, onDone }: { id: string; canEdit: b
             </>}
           </div>
         )}
-      </aside>
+      </div>
     </div>
   );
 }
@@ -223,102 +223,126 @@ function HistoryTab() {
   );
 }
 
-/** HR: attendance regularisation requests from employees, decisions, and the full correction history. */
+/** What the employee asked for, in plain words: "Check-in 2:13 PM → 12:00 PM". */
+function Change({ r }: { r: Req & { current: Current } }) {
+  const done = r.status === 'approved';
+  const newIn = done ? r.final_in : r.req_in;
+  const newOut = done ? r.final_out : r.req_out;
+  const lines: string[] = [];
+  if (newIn && newIn !== r.orig_in) lines.push(`Check-in ${tm(r.orig_in)} → ${tm(newIn)}`);
+  if (newOut && newOut !== r.orig_out) lines.push(`Check-out ${r.orig_out ? tm(r.orig_out) : 'missing'} → ${tm(newOut)}`);
+  if (!lines.length) lines.push(REG_TYPE_LABEL[r.type]);
+  return (
+    <>
+      {lines.map(l => <div key={l}><b>{l}</b></div>)}
+      <div className="muted small" title={r.reason} style={{ maxWidth: 340, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>“{r.reason}”</div>
+    </>
+  );
+}
+
+const TABS: { key: RegStatus | ''; label: string }[] = [
+  { key: 'pending', label: 'To review' },
+  { key: 'approved', label: 'Approved' },
+  { key: 'rejected', label: 'Rejected' },
+  { key: '', label: 'All' },
+];
+
+/** HR: employees' attendance regularisation requests. Approve or reject from the list; open a row for details or to change the times. */
 export default function RegularisationPage() {
-  const { canEdit } = useApp();
+  const { canEdit, notify } = useApp();
   const [tab, setTab] = useState<'requests' | 'history'>('requests');
   const [status, setStatus] = useState<RegStatus | ''>('pending');
   const [q, setQ] = useState('');
-  const [dept, setDept] = useState('');
-  const [cycle, setCycle] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ id: string; mode: '' | 'reject' } | null>(null);
   const [correct, setCorrect] = useState(false);
+  const [busy, setBusy] = useState('');
   const dq = useDebounced(q);
-  useEffect(() => setPage(1), [status, dq, dept, cycle, from, to]);
+  useEffect(() => setPage(1), [status, dq]);
 
-  const params = new URLSearchParams({
-    page: String(page), ...(status ? { status } : {}), ...(dq ? { q: dq } : {}), ...(dept ? { department: dept } : {}),
-    ...(cycle ? { cycle } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}),
-  });
+  const params = new URLSearchParams({ page: String(page), ...(status ? { status } : {}), ...(dq ? { q: dq } : {}) });
   const { data, loading, error, reload } = useLoad(() => callApi<ListRes>(`/api/hr/regularisation?${params}`), [params.toString()]);
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+
+  async function approve(r: Req) {
+    setBusy(r.id);
+    try {
+      const res = await callApi<{ code?: DayCode; warning?: string | null }>(`/api/hr/regularisation/${r.id}`, { body: { action: 'approve', remarks: '' } });
+      notify(`Approved. ${r.employee.name}'s ${fmtDate(r.day)} is now ${res.code ? DAY_CODE_LABEL[res.code] : 'updated'}.`);
+      if (res.warning) notify(res.warning, 'info');
+      reload();
+    } catch (e) {
+      notify(errText(e), 'err');
+    } finally {
+      setBusy('');
+    }
+  }
 
   return (
     <div className="page-in">
       <div className="page-h">
         <div className="seg" role="tablist" aria-label="View">
-          <button className={tab === 'requests' ? 'on' : ''} onClick={() => setTab('requests')}>Requests{data?.counts.pending ? ` (${data.counts.pending} pending)` : ''}</button>
+          <button className={tab === 'requests' ? 'on' : ''} onClick={() => setTab('requests')}>Requests{data?.counts.pending ? ` (${data.counts.pending})` : ''}</button>
           <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>History</button>
         </div>
         <span className="sp" />
-        {canEdit && <button className="btn primary" onClick={() => setCorrect(true)}><Icon name="plus" size={15} /> Correct attendance</button>}
+        {canEdit && <button className="btn" onClick={() => setCorrect(true)}><Icon name="plus" size={15} /> Fix someone&apos;s attendance</button>}
       </div>
 
       {tab === 'history' ? <HistoryTab /> : (
         <div className="card">
           <div className="row">
             <div className="seg" role="tablist" aria-label="Status">
-              {(['pending', 'approved', 'rejected', 'withdrawn', ''] as const).map(s => (
-                <button key={s || 'all'} className={status === s ? 'on' : ''} onClick={() => setStatus(s)}>
-                  {s ? REG_STATUS_LABEL[s] : 'All'}{s && data ? ` · ${data.counts[s]}` : ''}
+              {TABS.map(t => (
+                <button key={t.key || 'all'} className={status === t.key ? 'on' : ''} onClick={() => setStatus(t.key)}>
+                  {t.label}{t.key && data ? ` · ${data.counts[t.key]}` : ''}
                 </button>
               ))}
             </div>
-          </div>
-          <div className="filters">
-            <input placeholder="Search employee name or ID" value={q} onChange={e => setQ(e.target.value)} aria-label="Search employee" />
-            <select value={dept} onChange={e => setDept(e.target.value)} aria-label="Department">
-              <option value="">All departments</option>{data?.departments.map(d => <option key={d} value={d}>{d}</option>)}
-            </select>
-            <select value={cycle} onChange={e => setCycle(e.target.value)} aria-label="Cycle">
-              <option value="">All cycles</option>{data?.cycles.map(c => <option key={c.end} value={c.end}>{fmtDay(c.start)} – {fmtDay(c.end)}</option>)}
-            </select>
-            <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="Attendance date from" title="Attendance date from" />
-            <input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="Attendance date to" title="Attendance date to" />
+            <span className="sp" />
+            <input placeholder="Search employee" value={q} onChange={e => setQ(e.target.value)} aria-label="Search employee" style={{ maxWidth: 240 }} />
           </div>
           {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Skeleton rows={8} /> : !data?.requests.length ? (
-            <Empty icon="approve" title={status === 'pending' ? 'No pending requests' : 'No requests match'}>
-              {status === 'pending' ? 'Employees raise regularisation requests from their panel or the app. They show up here.' : 'Try other filters.'}
+            <Empty icon="approve" title={status === 'pending' ? 'Nothing to review' : 'No requests here'}>
+              {status === 'pending' ? 'When an employee asks to fix their attendance, it shows up here.' : dq ? 'Try another name.' : ''}
             </Empty>
           ) : (
             <>
               <div className="tbl-wrap" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity .15s' }}>
                 <table>
-                  <thead><tr><th>Employee</th><th>Date</th><th>Type</th><th>Recorded now</th><th>Requested</th><th>Status</th><th>Cycle</th><th>Submitted</th></tr></thead>
+                  <thead><tr><th>Employee</th><th>Date</th><th>Asked for</th><th style={{ textAlign: 'right' }}>{status === 'pending' ? '' : 'Status'}</th></tr></thead>
                   <tbody>
                     {data.requests.map(r => (
-                      <tr key={r.id} className="click" onClick={() => setOpen(r.id)} tabIndex={0} onKeyDown={e => e.key === 'Enter' && setOpen(r.id)}>
+                      <tr key={r.id} className="click" onClick={() => setOpen({ id: r.id, mode: '' })} tabIndex={0} onKeyDown={e => e.key === 'Enter' && setOpen({ id: r.id, mode: '' })}>
                         <td><b>{r.employee.name}</b> <span className="muted small">{r.employee.emp_code}</span>{r.employee.department && <div className="muted small">{r.employee.department}</div>}</td>
-                        <td>{fmtDate(r.day)}</td>
-                        <td>{REG_TYPE_LABEL[r.type]}</td>
-                        <td>{tm(r.current.in)} – {r.current.out_missed && !r.current.out ? 'missed' : tm(r.current.out)} <span className="muted small">{code(r.current.code)}</span></td>
-                        <td>{r.status === 'approved'
-                          ? <>{tm(r.final_in)} – {tm(r.final_out)} <span className="muted small">{code(r.final_code)}{r.modified ? ' · modified' : ''}</span></>
-                          : <><b>{r.req_in ? tm(r.req_in) : tm(r.current.in)}</b> – <b>{r.req_out ? tm(r.req_out) : tm(r.current.out)}</b></>}</td>
-                        <td><Pill s={r.status} /></td>
-                        <td>{r.cycle_closed ? <span className="pill gray" title={`${fmtDay(r.cycle_start)} – ${fmtDay(r.cycle_end)}`}>Closed</span> : <span className="muted small">until {fmtDay(r.cycle_end)}</span>}</td>
-                        <td className="muted small">{new Date(r.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(r.day)}</td>
+                        <td><Change r={r} /></td>
+                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => r.status === 'pending' && canEdit && e.stopPropagation()}>
+                          {r.status === 'pending' && canEdit ? <>
+                            <button className="btn sm danger" disabled={!!busy} onClick={() => setOpen({ id: r.id, mode: 'reject' })}>Reject</button>{' '}
+                            <button className="btn sm primary" disabled={!!busy} onClick={() => approve(r)}>{busy === r.id ? <Spinner size={12} /> : 'Approve'}</button>
+                          </> : <Pill s={r.status} />}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <div className="pager">
-                <span>{data.total} request{data.total === 1 ? '' : 's'}</span>
-                <button className="btn sm" disabled={page <= 1 || loading} onClick={() => setPage(p => p - 1)}><Icon name="chevronLeft" size={14} /> Previous</button>
-                <span>Page {page} of {pages}</span>
-                <button className="btn sm" disabled={page >= pages || loading} onClick={() => setPage(p => p + 1)}>Next <Icon name="chevronRight" size={14} /></button>
-              </div>
+              {pages > 1 && (
+                <div className="pager">
+                  <span>{data.total} request{data.total === 1 ? '' : 's'}</span>
+                  <button className="btn sm" disabled={page <= 1 || loading} onClick={() => setPage(p => p - 1)}><Icon name="chevronLeft" size={14} /> Previous</button>
+                  <span>Page {page} of {pages}</span>
+                  <button className="btn sm" disabled={page >= pages || loading} onClick={() => setPage(p => p + 1)}>Next <Icon name="chevronRight" size={14} /></button>
+                </div>
+              )}
             </>
           )}
-          <p className="muted small" style={{ marginBottom: 0 }}>HR can approve, modify or reject any request at any time, including requests from closed cycles. The employee deadline (Company &amp; Rules → Attendance Regularisation Policy) only limits employees.</p>
+          {status === 'pending' && data?.requests.length ? <p className="muted small" style={{ marginBottom: 0 }}>Click a row to see details or change the times before approving.</p> : null}
         </div>
       )}
 
-      {open && <ReviewDrawer id={open} canEdit={canEdit} onClose={() => setOpen(null)} onDone={reload} />}
+      {open && <ReviewDrawer id={open.id} startMode={open.mode} canEdit={canEdit} onClose={() => setOpen(null)} onDone={reload} />}
       {correct && <EditAttendanceModal onClose={() => setCorrect(false)} onSaved={reload} />}
     </div>
   );
